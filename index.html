@@ -383,6 +383,15 @@ button.pcitem{width:100%;background:none;border:0;border-top:1px solid var(--lin
 .codefab.idle{width:52px;padding:0;justify-content:center;font-size:22px;opacity:.92}
 .codefab.idle .t{display:none}
 main.wrap{padding-bottom:84px}
+/* Liên kết thuốc cấp cứu → bảng pha Truyền TM */
+.inflink{display:block;width:100%;margin-top:8px;padding:9px 12px;border:1px dashed var(--accent);border-radius:10px;
+  background:var(--accent-soft);color:var(--ink);font:inherit;font-size:12.5px;line-height:1.45;text-align:left;cursor:pointer;min-height:var(--tap)}
+.inflink b{color:var(--accent)}
+.inflink .go{float:right;color:var(--accent);font-weight:800;margin-left:8px}
+.backfab{position:fixed;left:14px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:60;min-height:48px;max-width:62vw;padding:0 16px;
+  border-radius:24px;border:none;background:var(--t-emergency);color:#fff;font:inherit;font-weight:750;font-size:14px;
+  box-shadow:0 4px 16px rgba(0,0,0,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.backfab[hidden]{display:none}
 .codefab.run{background:var(--danger);animation:none}
 .codefab .t{font-variant-numeric:tabular-nums}
 .codesheet{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center}
@@ -451,6 +460,7 @@ main.wrap{padding-bottom:84px}
 </header>
 
 <main class="wrap">
+<button type="button" class="backfab" id="backEm" hidden></button>
 <button type="button" class="codefab" id="codeFab" hidden>⏱ <span class="t" id="codeFabT">Bấm giờ cấp cứu</span></button>
 <div class="codesheet" id="codeSheet" hidden><div class="codebox" id="codeBox"></div></div>
 <div class="pdfv" id="pdfv" hidden>
@@ -1406,12 +1416,85 @@ function emDrugRow(d){
     sub += `<br><b>Tổng liều tối đa: ${sig(tm)} ${d.totalMaxUnit||"mg"}</b> (${d.totalMaxPerKg} ${d.totalMaxUnit||"mg"}/kg${d.totalMaxCap!=null?`, không quá ${d.totalMaxCap} ${d.totalMaxUnit||"mg"}`:""})`;
   }
   if(d.note) sub += `<br>${d.note}`;
+  sub += infLinkHtml(d);
 
   return `<div class="drug${r.pedFlag?" ped":""}">
     <div class="dhead"><span class="nm">${d.name}${r.pedFlag?' <span class="tag">liều nhi</span>':""}</span>
       <span class="dose">${valHtml}</span></div>
     ${volHtml ? `<div class="vol">${volHtml}</div>` : ""}
     <div class="sub">${sub}</div></div>`;
+}
+
+/* ==== Thuốc cấp cứu có trong danh sách Truyền TM (tab Gây mê) ====
+   Hiện ngay cách pha đang đặt ở Truyền TM + tốc độ mL/h ứng với liều truyền của CHÍNH phác đồ,
+   bấm để mở thẻ pha (sửa được lượng thuốc/thể tích) rồi quay lại phác đồ. */
+const INF_MATCH = [            // thứ tự quan trọng: noradrenalin trước adrenalin (vì "norepinephrin" chứa "epinephrin")
+  [/noradrenalin|norepinephrin|levophed/i, /^Noradrenalin/],
+  [/adrenalin|epinephrin/i,                 /^Adrenalin/],
+  [/propofol/i, /^Propofol/], [/fentanyl/i, /^Fentanyl/], [/ketamin/i, /^Ketamin/],
+  [/lidocain/i, /^Lidocain/], [/rocuronium/i, /^Rocuronium/], [/dobutamin/i, /^Dobutamin/],
+  [/dopamin/i, /^Dopamin/], [/nitroglycerin|\bNTG\b/i, /^Nitroglycerin/], [/phenylephrin/i, /^Phenylephrin/],
+  [/vasopressin/i, /^Vasopressin/], [/magnesi/i, /^Magnesi/]
+];
+const ALWAYS_INF = /noradrenalin|norepinephrin|levophed|dobutamin|dopamin/i;   // chỉ dùng đường truyền liên tục
+function infIndexFor(d){
+  const nm = d.name || "";
+  if(/khí dung|racemic|ngậm|tiêm bắp|\bTB\b/i.test(nm)) return -1;
+  const isInf = d.infusionLo != null || ALWAYS_INF.test(nm) || /truyền|duy trì|TIVA/i.test([nm, d.adult, d.route].join(" "));
+  if(!isInf) return -1;                                  // liều bolus đơn thuần → không gắn liên kết
+  // MgSO₄ / lidocain: thẻ Truyền TM là chỉ định khác (giảm đau) — chỉ gắn khi phác đồ có liều truyền liên tục thật
+  if(/magnesi|lidocain/i.test(nm) && d.infusionLo == null) return -1;
+  for(const [re, tgt] of INF_MATCH) if(re.test(nm)) return INFUSIONS.findIndex(f => tgt.test(f.n));
+  return -1;
+}
+/* Quy về cùng một họ đơn vị: khối lượng → mcg; đơn vị → đơn vị */
+const MASS_MCG = {g:1e6, mg:1e3, mcg:1};
+function infLinkHtml(d){
+  const i = infIndexFor(d); if(i < 0) return "";
+  const f = INFUSIONS[i], cc = infConc(f, i);
+  const isU = unitMass(f.du) === "đơn vị";
+  const mixTxt = `${sig(cc.mg)} ${isU ? "đơn vị" : "mg"}/${sig(cc.ml)} mL` + (cc.c > 0 ? ` (${sig(cc.c)} ${cc.unit})` : "");
+  let rate = "";
+  if(d.infusionLo != null && cc.cMgMl > 0 && P.wt > 0){
+    const m = String(d.infusionUnit || "").match(/^(milliđơn vị|đơn vị|mcg|mg|g)(\/kg)?\/(phút|giờ|h)$/);
+    if(m){
+      const conc = isU ? cc.cMgMl : cc.cMgMl * 1000;     // đơn vị/mL hoặc mcg/mL
+      let k = null;
+      if(isU && m[1] === "đơn vị") k = 1; else if(isU && m[1] === "milliđơn vị") k = 0.001;
+      else if(!isU && MASS_MCG[m[1]]) k = MASS_MCG[m[1]];
+      if(k != null){
+        const t = (m[2] ? P.wt : 1) * (m[3] === "phút" ? 60 : 1) * k / conc;
+        const hi = d.infusionHi != null ? d.infusionHi : d.infusionLo;
+        rate = ` → <b>${rng(d.infusionLo*t, hi*t, "mL/h")}</b> cho liều ${d.infusionLo}${hi!==d.infusionLo?"–"+hi:""} ${d.infusionUnit}`;
+      }
+    }
+  }
+  return `<button type="button" class="inflink" data-goinf="${i}"><span class="go">Pha ›</span>💉 Bơm tiêm điện — pha ${mixTxt}${rate}</button>`;
+}
+let EM_RETURN = null;   // {ev, y} — để quay lại đúng chỗ trong phác đồ
+function goInfFromEm(i){
+  const ev = EVENTS.find(e => e.id === CUR_EVENT);
+  EM_RETURN = {ev: CUR_EVENT, y: window.scrollY};
+  const tb = document.querySelector('#tabs button[data-p="p-anes"]'); if(tb) tb.click();
+  goDrug("p-infusion", "drug-inf-" + i);
+  const bk = $("backEm");
+  if(bk){ bk.textContent = "‹ Về phác đồ: " + (ev ? (ev.short || ev.title) : "Cấp cứu"); bk.hidden = false; }
+}
+function backToEm(){
+  const bk = $("backEm"); if(bk) bk.hidden = true;
+  const r = EM_RETURN; EM_RETURN = null;
+  const tb = document.querySelector('#tabs button[data-p="p-emergency"]'); if(tb) tb.click();
+  if(r){ CUR_EVENT = r.ev; renderEmergency(); requestAnimationFrame(() => window.scrollTo({top:r.y, behavior:"instant"})); }
+}
+function bindInfLinks(){
+  $("p-emergency").addEventListener("click", e => {
+    const b = e.target.closest("[data-goinf]"); if(!b) return;
+    goInfFromEm(+b.dataset.goinf);
+  });
+  $("backEm").addEventListener("click", backToEm);
+  $("tabs").addEventListener("click", e => {             // tự đổi tab bằng tay → ẩn nút quay lại
+    if(e.isTrusted && e.target.closest("button")){ $("backEm").hidden = true; EM_RETURN = null; }
+  });
 }
 
 /* Bảng pha truyền (mục #29) */
@@ -4380,7 +4463,7 @@ function restorePatient(){
 ["ageUnit","sex"].forEach(id => $(id).addEventListener("change", savePatient));
 restorePatient();
 
-buildTabs(); buildSubtabs(); bindDrugSearch(); renderAll();
+buildTabs(); buildSubtabs(); bindDrugSearch(); bindInfLinks(); renderAll();
 
 /* Chạy offline: service worker (chỉ khi mở qua http/https) */
 if("serviceWorker" in navigator && /^https?:/.test(location.protocol)){
