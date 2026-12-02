@@ -1387,7 +1387,7 @@ function emInfusion(d){
   return {lo, hi, unit: pu.u, perKg, raw};
 }
 
-function emDrugRow(d){
+function emDrugRow(d, ev){
   const r = emDose(d);
   const inf = emInfusion(d);
   let valHtml = "", volHtml = "";
@@ -1416,7 +1416,7 @@ function emDrugRow(d){
     sub += `<br><b>Tổng liều tối đa: ${sig(tm)} ${d.totalMaxUnit||"mg"}</b> (${d.totalMaxPerKg} ${d.totalMaxUnit||"mg"}/kg${d.totalMaxCap!=null?`, không quá ${d.totalMaxCap} ${d.totalMaxUnit||"mg"}`:""})`;
   }
   if(d.note) sub += `<br>${d.note}`;
-  sub += infLinkHtml(d);
+  sub += infLinkHtml(d, ev);
 
   return `<div class="drug${r.pedFlag?" ped":""}">
     <div class="dhead"><span class="nm">${d.name}${r.pedFlag?' <span class="tag">liều nhi</span>':""}</span>
@@ -1449,7 +1449,10 @@ function infIndexFor(d){
 }
 /* Quy về cùng một họ đơn vị: khối lượng → mcg; đơn vị → đơn vị */
 const MASS_MCG = {g:1e6, mg:1e3, mcg:1};
-function infLinkHtml(d){
+function infLinkHtml(d, ev){
+  // Nhi: cách pha mặc định ở Truyền TM là của người lớn, chưa có cách pha nhi đã duyệt
+  // → không gắn liên kết, chỉ hiện đúng nội dung sách (phác đồ nhóm Nhi, hoặc bệnh nhân < 14 tuổi).
+  if((ev && ev.grp === "ped") || isPed()) return "";
   const i = infIndexFor(d); if(i < 0) return "";
   const f = INFUSIONS[i], cc = infConc(f, i);
   const isU = unitMass(f.du) === "đơn vị";
@@ -2106,7 +2109,7 @@ function eventCard(ev){
 
   if(ev.drugs && ev.drugs.length){
     h += `<div class="card"><h2>Thuốc — liều đã tính cho ${sig(P.wt)} kg</h2>`
-       + ev.drugs.map(emDrugRow).join("") + `</div>`;
+       + ev.drugs.map(d => emDrugRow(d, ev)).join("") + `</div>`;
   }
   if(ev.id === "bronchospasm" || ev.id === "asthma-severe") h += salbutamolCard();
   if(ev.id === "asthma-vent") h += asthmaVentCard();
