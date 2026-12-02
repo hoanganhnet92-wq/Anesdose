@@ -369,6 +369,11 @@ button.pcitem{width:100%;background:none;border:0;border-top:1px solid var(--lin
 .evres .g{display:inline-block;font-size:10.5px;font-weight:700;color:var(--accent);background:var(--accent-soft);
   border-radius:5px;padding:1px 6px;margin-right:6px;vertical-align:1px}
 .evres .empty{padding:12px 14px;color:var(--muted);font-size:13px}
+/* Tìm thuốc trong tab Gây mê */
+.drugsearch{margin:12px 0 0}
+.evres button .dv{float:right;margin-left:10px;color:var(--accent);font-weight:750;font-size:13.5px;white-space:nowrap}
+.drughit{animation:drughit 1.8s ease-out}
+@keyframes drughit{0%,35%{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}100%{background:transparent;box-shadow:inset 3px 0 0 transparent}}
 
 /* Đồng hồ & nhật ký cấp cứu */
 .codefab{position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:60;min-height:52px;padding:0 18px;
@@ -458,6 +463,7 @@ main.wrap{padding-bottom:84px}
 </div>
   <section class="panel on" id="p-emergency"></section>
   <section class="panel" id="p-anes">
+    <div class="evsearch drugsearch"><input id="drugQ" type="search" enterkeyhint="go" placeholder="🔍 Tìm thuốc: propofol, roc, noradre, giãn cơ…" autocomplete="off" aria-label="Tìm thuốc"><div id="drugRes"></div></div>
     <nav class="subtabs" id="subtabs"></nav>
     <div class="subpanel on" id="p-assess"></div>
     <div class="subpanel" id="p-induction"></div>
@@ -731,7 +737,7 @@ function updateIndRow(key){
 function drugRow(it, key){
   const n = indNumbers(it, key);
   const sel = IND_DOSE[key];
-  return `<div class="drug">
+  return `<div class="drug" id="drug-ind-${key}">
     <div class="dhead"><span class="nm">${it.n}</span>
       <span class="pick"><input type="text" inputmode="decimal" placeholder="—"
         value="${sel != null ? sel : ""}" data-ind="${key}" class="inddose"><span class="pu">${it.unitPerKg}</span></span>
@@ -810,7 +816,7 @@ function renderInfusion(){
   INFUSIONS.forEach((f,i) => {
     const cc = infConc(f, i), rr = infRate(f, i);
     const sel = INF_DOSE[i];
-    h += `<div class="inf">
+    h += `<div class="inf" id="drug-inf-${i}">
       <div class="ihead"><span class="nm">${f.n}</span>
         <span class="dose"><span data-infrate="${i}">${rr.txt}</span></span></div>
       <div class="mixline">
@@ -845,6 +851,73 @@ function renderInfusion(){
   bind(".infmg",   (d,v) => { INF_MIX[d.infmg] = Object.assign({}, INF_MIX[d.infmg], {mg:v}); updateInfCard(d.infmg); });
   bind(".infml",   (d,v) => { INF_MIX[d.infml] = Object.assign({}, INF_MIX[d.infml], {ml:v}); updateInfCard(d.infml); });
   bind(".infdose", (d,v) => { INF_DOSE[d.infdose] = v; updateInfCard(d.infdose); });
+}
+
+/* ==================== TÌM THUỐC (tab Gây mê) ====================
+   Gõ tên thuốc → hiện ngay liều/tốc độ đã tính cho người bệnh hiện tại;
+   bấm vào kết quả → chuyển sang đúng mục con và cuộn tới thẻ thuốc đó. */
+let DRUG_Q = "";
+function drugIndex(){
+  const out = [];
+  INDUCTION.forEach((grp,gi) => grp.items.forEach((it,ii) => {
+    const k = gi+"-"+ii;
+    out.push({sp:"p-induction", tag:"Khởi mê", el:"drug-ind-"+k, n:it.n, grp:grp.g,
+      head:foldVN(it.n+" "+grp.g), body:foldVN(it.note),
+      val:() => indNumbers(it, k).dose});
+  }));
+  INFUSIONS.forEach((f,i) => out.push({sp:"p-infusion", tag:"Truyền TM", el:"drug-inf-"+i, n:f.n,
+    grp:"Truyền liên tục", head:foldVN(f.n+" truyen lien tuc"), body:foldVN(f.note),
+    val:() => infRate(f, i).txt}));
+  return out;
+}
+function searchDrugs(q){
+  const terms = foldVN(q).split(/\s+/).filter(Boolean);
+  if(!terms.length) return [];
+  return drugIndex().map(x => {
+    let sc = 0;
+    for(const t of terms){
+      const inH = x.head.includes(" "+t), inB = x.body.includes(" "+t);   // khớp đầu từ, không phân biệt dấu
+      if(!inH && !inB) return null;
+      sc += inH ? 10 : 1;
+    }
+    return Object.assign({sc}, x);
+  }).filter(Boolean).sort((a,b) => b.sc - a.sc);
+}
+function renderDrugRes(){
+  const box = $("drugRes"); if(!box) return;
+  if(!DRUG_Q.trim()){ box.innerHTML = ""; return; }
+  const r = searchDrugs(DRUG_Q);
+  if(!r.length){ box.innerHTML = `<div class="evres"><div class="empty">Không có thuốc nào khớp “${DRUG_Q.replace(/</g,"&lt;")}” trong Khởi mê / Truyền TM.</div></div>`; return; }
+  box.innerHTML = `<div class="evres">` + r.map((x,j) => {
+    let v = ""; try{ v = P.wt > 0 ? x.val() : ""; }catch(e){}
+    return `<button type="button" data-gosp="${x.sp}" data-goel="${x.el}"><span class="dv">${v}</span><span class="g">${x.tag}</span>${x.n}<small>${x.grp}</small></button>`;
+  }).join("") + `</div>`;
+}
+function goDrug(sp, el){
+  const b = document.querySelector(`#subtabs button[data-sp="${sp}"]`);
+  if(b) b.click();                                   // chuyển mục con (Khởi mê / Truyền TM)
+  const t = $(el); if(!t) return;
+  const head = document.querySelector("header.top"), nav = $("tabs");
+  const stuck = head ? head.offsetHeight - (nav ? nav.offsetTop : 0) : 0;   // phần đầu trang còn dính khi cuộn (hàng tab)
+  requestAnimationFrame(() => {
+    const y = t.getBoundingClientRect().top + window.scrollY - stuck - 8;
+    window.scrollTo({top: Math.max(0, y), behavior: "smooth"});
+    t.classList.remove("drughit"); void t.offsetWidth; t.classList.add("drughit");
+  });
+}
+function bindDrugSearch(){
+  const inp = $("drugQ"), box = $("drugRes"); if(!inp || !box) return;
+  inp.addEventListener("input", () => { DRUG_Q = inp.value; renderDrugRes(); });
+  inp.addEventListener("keydown", e => {
+    if(e.key === "Enter"){ const b = box.querySelector("button[data-goel]"); if(b){ e.preventDefault(); b.click(); } }
+    else if(e.key === "Escape"){ inp.value = DRUG_Q = ""; renderDrugRes(); }
+  });
+  box.addEventListener("click", e => {
+    const b = e.target.closest("button[data-goel]"); if(!b) return;
+    inp.blur();                                       // đóng bàn phím điện thoại
+    inp.value = DRUG_Q = ""; renderDrugRes();
+    goDrug(b.dataset.gosp, b.dataset.goel);
+  });
 }
 
 /* ==================== TÊ VÙNG ==================== */
@@ -3904,6 +3977,7 @@ function renderAll(){
   renderDerived(); renderInduction(); renderInfusion();
   renderLocal(); renderEmergency(); renderAirway(); renderFluid(); renderABG();
   renderAssess(); renderAntico(); renderPocus();
+  renderDrugRes();
   adjustSticky();
 }
 
@@ -4306,7 +4380,7 @@ function restorePatient(){
 ["ageUnit","sex"].forEach(id => $(id).addEventListener("change", savePatient));
 restorePatient();
 
-buildTabs(); buildSubtabs(); renderAll();
+buildTabs(); buildSubtabs(); bindDrugSearch(); renderAll();
 
 /* Chạy offline: service worker (chỉ khi mở qua http/https) */
 if("serviceWorker" in navigator && /^https?:/.test(location.protocol)){
